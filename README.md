@@ -1,93 +1,152 @@
-# noah-vanleemput
+# Multi-Container application - Infrastructure 3
 
-noah-vanleemput
+**Student:** Noah van Leemput - ACS201
 
-## Getting started
+**Domain:** https://multiappnv2.duckdns.org
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+## Architecture
+![Untitled Diagram.drawio.png](Untitled%20Diagram.drawio.png)
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+### TLS Certificates
 
-## Add your files
+All certificate material is generated automatically, no pre-existing key files are required in the project directory.
 
-* [Create](https://docs.gitlab.com/user/project/repository/web_editor/#create-a-file) or [upload](https://docs.gitlab.com/user/project/repository/web_editor/#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+- **Let's Encrypt (external):** Caddy obtains a certificate for `multiappnv2.duckdns.org` at startup via DuckDNS DNS-01 challenge.
+- **Internal TLS:** Caddy to Spring Boot uses a self-signed PKCS12 keystore generated during the Docker build via `keytool`. Caddy skips verification for this internal hop.
 
+## Deviations from Class
+
+- Reverse proxy: Caddy instead of Nginx 
+- Client tool: Caddy ACME instead of Certbot.
+
+## Bonus Features
+
+| Bonus                            | Implementation |
+|----------------------------------|----------------|
+| Markdown documentation           | This file |
+| Small image sizes (FROM scratch) | Caddy uses `scratch` final stage |
+| Non-relational persistence       | Redis for visit counter alongside PostgreSQL |
+| Internal TLS (RP to containers)  | Caddy proxies to Spring Boot via HTTPS with self-signed cert |
+
+## Components
+
+| Component | Image | Role | Origin                                                             |
+|-----------|-------|------|--------------------------------------------------------------------|
+| **nv-caddy-1** | Custom (Dockerfile.caddy) | Reverse proxy with SSL termination | Built from `caddy:builder` + DuckDNS module: `scratch` final stage |
+| **nv-api-1** | Custom (Dockerfile) | Spring Boot web app with JPA + Redis + Thymeleaf | Self-developed (multi-stage build)                                 |
+| **nv-db-1** | `postgres:16-alpine` | PostgreSQL database | Docker Hub                                                         |
+| **nv-redis-1** | `redis:7-alpine` | Redis in-memory cache (visit counter) | Docker Hub                                                         |
+| **nv-httpbin-1** | `mccutchen/go-httpbin` | HTTP request testing service (existing app) | Docker Hub                                                         |
+
+### Naming Convention
+
+All Docker objects (containers, networks, volumes) use the prefix `nv-` (Noah Van Leemput).
+
+## Setup
+
+### 1. Prerequisites
+
+- Docker Engine with Compose
+
+### 2. Run
+
+```bash
+docker compose up -d --build
 ```
-cd existing_repo
-git remote add origin https://gitlab.com/kdg-ti/infrastructure-3/2025-26/acs202/noah-vanleemput.git
-git branch -M main
-git push -uf origin main
+
+
+### 3. Access
+
+On first startup, Caddy needs ~30 seconds to obtain a Let's Encrypt certificate via DuckDNS DNS-01 challenge. Wait before accessing.
+
+Open https://multiappnv2.duckdns.org in your browser:
+
+- `/` — landing page (Bootstrap HTML)
+- `/api/health` — health check (Bootstrap HTML)
+- `/api/messages` — post and view messages (Bootstrap HTML)
+- `/api/visits` — total API requests counter (Bootstrap HTML)
+- `/bin/get` — request details (JSON, from httpbin)
+- `/bin/ip` — your IP address (JSON, from httpbin)
+
+To stop and clean up all data:
+
+```bash
+docker compose down -v
 ```
 
-## Integrate with your tools
+## Endpoints
 
-* [Set up project integrations](https://gitlab.com/kdg-ti/infrastructure-3/2025-26/acs202/noah-vanleemput/-/settings/integrations)
+| Path | Target | Description |
+|------|--------|-------------|
+| `https://multiappnv2.duckdns.org/` | Caddy (static) | Landing page |
+| `https://multiappnv2.duckdns.org/api/health` | Spring Boot | Health check |
+| `https://multiappnv2.duckdns.org/api/messages` | Spring Boot | List and create messages (GET, POST form) |
+| `https://multiappnv2.duckdns.org/api/visits` | Spring Boot + Redis | Total API requests handled (read-only counter) |
+| `https://multiappnv2.duckdns.org/bin/get` | nv-httpbin-1 | Show request details (JSON) |
+| `https://multiappnv2.duckdns.org/bin/ip` | nv-httpbin-1 | Show your IP address (JSON) |
 
-## Collaborate with your team
+## Design Choices
 
-* [Invite team members and collaborators](https://docs.gitlab.com/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/user/project/merge_requests/creating_merge_requests/)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/user/project/issues/managing_issues/#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### Caddy as Reverse Proxy + FROM scratch
 
-## Test and Deploy
+Caddy was chosen over Nginx for its automatic HTTPS and simpler configuration syntax. The image uses a multi-stage build: `caddy:builder` compiles Caddy with the DuckDNS DNS-01 module via xcaddy, then only the binary and CA certificates are copied to a `scratch` final stage. The resulting image is about 48 MB with no shell or package manager.
 
-Use the built-in continuous integration in GitLab.
+### httpbin as Existing Application
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/topics/autodevops/requirements/)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ci/environments/protected_environments/)
+`nv-httpbin-1` (`mccutchen/go-httpbin`) is the existing third-party container required by the assignment. It is reused and accessible through Caddy at `/bin/*`. httpbin returns JSON responses for request inspection (`/bin/get`) and IP lookup (`/bin/ip`). No modifications were made to the httpbin image.
 
-***
+### Bootstrap HTML Views
 
-# Editing this README
+Spring Boot endpoints return HTML pages styled with Bootstrap 5 (loaded from CDN). The controllers use `@Controller` with Thymeleaf templates instead of `@RestController` with JSON responses. The Spring Boot app has `server.forward-headers-strategy=framework` so that redirects use the external domain name rather than the internal Docker hostname.
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+### Internal SSL/TLS
 
-## Suggestions for a good README
+A self-signed PKCS12 keystore is generated during the Docker build with `keytool -genkeypair`. Spring Boot serves HTTPS on port 8443. Caddy proxies to the API using `https://nv-api-1:8443` with `tls_insecure_skip_verify` since the cert is self-signed for internal use only.
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+### Redis for Non-relational Persistence
 
-## Name
-Choose a self-explaining name for your project.
+Redis 7 Alpine provides in-memory key-value storage alongside PostgreSQL. A servlet filter increments a Redis counter on every API request. The `/api/visits` endpoint reads and displays this counter.
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+### Multi-stage Build
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+The Spring Boot Dockerfile has two stages. Stage 1 (builder) uses `gradle:8.5-jdk21` to compile the JAR and generate the TLS keystore. Stage 2 (runtime) uses `eclipse-temurin:21-jre-alpine` and runs the JAR as a non-root user.
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+The Caddy Dockerfile also uses multiple stages: `caddy:builder` compiles the binary with the DuckDNS module, then only the binary and CA certificates are copied to a `scratch` final stage.
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+### Network Isolation
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+Two bridge networks separate external-facing and internal traffic:
+- **nv-net-frontend-1**: Caddy connects here. Ports 80/443 are published to the host.
+- **nv-net-backend-1**: All backend containers (API, DB, Redis, httpbin) connect here. None expose ports to the host; they are only reachable through Caddy.
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
+### Database
 
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
+PostgreSQL 16 Alpine stores messages via JPA/Hibernate with `ddl-auto=update`. Redis stores the visit counter as a non-relational complement.
 
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
+## Testing
 
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
+The project was tested by running `docker compose up -d --build` and verifying each endpoint:
 
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
+| Endpoint | Expected | Result |
+|---|---|---|
+| `https://multiappnv2.duckdns.org/` | 200, Bootstrap HTML | Pass |
+| `https://multiappnv2.duckdns.org/api/health` | 200, Bootstrap HTML | Pass |
+| `https://multiappnv2.duckdns.org/api/messages` | GET 200, POST 200 (HTMX) / 302 (no JS) | Pass |
+| `https://multiappnv2.duckdns.org/api/visits` | 200, counter increments with each API request | Pass |
+| `https://multiappnv2.duckdns.org/bin/get` | 200, JSON request details | Pass |
+| `https://multiappnv2.duckdns.org/bin/ip` | 200, JSON IP address | Pass |
 
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+SSL certificate is verified via `openssl s_client` to confirm LE issueing, correct CN, and valid SAN. Internal TLS between Caddy and the API is verified by connecting directly to `nv-api-1:8443` from within the backend network.
 
-## License
-For open source projects, say how it is licensed.
+## Troubleshooting
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+`SSL error:` Clear HSTS for the domain in Chrome:
+
+Go to chrome://net-internals/#hsts, type multiappnv2.duckdns.org in "Delete domain security policies" and click Delete.
+
+
+Restart Caddy so it loads the cert it already fetched:
+```bash
+docker compose restart nv-caddy-1
+```
+

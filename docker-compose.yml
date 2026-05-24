@@ -1,0 +1,119 @@
+name: nv-project
+
+services:
+  nv-caddy-1:
+    build:
+      context: .
+      dockerfile: Dockerfile.caddy
+    container_name: nv-caddy-1
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - nv-caddy-data-1:/data
+      - nv-caddy-config-1:/config
+      - ./html:/usr/share/caddy:ro
+    environment:
+      - DOMAIN_NAME=${DOMAIN_NAME}
+      - ACME_EMAIL=${ACME_EMAIL}
+      - DUCKDNS_TOKEN=${DUCKDNS_TOKEN}
+    networks:
+      - nv-net-frontend-1
+      - nv-net-backend-1
+    depends_on:
+      - nv-api-1
+
+  nv-api-1:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: nv-api-1
+    restart: unless-stopped
+    environment:
+      - DB_URL=${DB_URL}
+      - DB_USER=${DB_USER}
+      - DB_PASSWORD=${DB_PASSWORD}
+      - REDIS_HOST=nv-redis-1
+      - REDIS_PORT=6379
+    networks:
+      - nv-net-backend-1
+    depends_on:
+      nv-db-1:
+        condition: service_healthy
+      nv-redis-1:
+        condition: service_started
+
+  nv-db-1:
+    image: postgres:16-alpine
+    container_name: nv-db-1
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+    volumes:
+      - nv-db-data-1:/var/lib/postgresql/data
+    networks:
+      - nv-net-backend-1
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  nv-redis-1:
+    image: redis:7-alpine
+    container_name: nv-redis-1
+    restart: unless-stopped
+    volumes:
+      - nv-redis-data-1:/data
+    networks:
+      - nv-net-backend-1
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  nv-duckdns-1:
+    image: alpine/curl:latest
+    container_name: nv-duckdns-1
+    restart: unless-stopped
+    entrypoint:
+      - /bin/ash
+      - -c
+      - |
+        if [ -z "$DUCKDNS_IP" ]; then
+          while true; do
+            curl -s "https://www.duckdns.org/update?domains=${SUBDOMAIN}&token=${DUCKDNS_TOKEN}";
+            sleep 300;
+          done
+        else
+          echo "Static IP set (${DUCKDNS_IP}), doing one-time update";
+          curl -s "https://www.duckdns.org/update?domains=${SUBDOMAIN}&token=${DUCKDNS_TOKEN}&ip=${DUCKDNS_IP}";
+          echo "Done. Sleeping indefinitely to keep container alive.";
+          sleep infinity;
+        fi
+    networks:
+      - nv-net-backend-1
+
+  nv-httpbin-1:
+    image: mccutchen/go-httpbin:latest
+    container_name: nv-httpbin-1
+    restart: unless-stopped
+    networks:
+      - nv-net-backend-1
+
+networks:
+  nv-net-frontend-1:
+    driver: bridge
+  nv-net-backend-1:
+    driver: bridge
+
+volumes:
+  nv-db-data-1:
+  nv-caddy-data-1:
+  nv-caddy-config-1:
+  nv-redis-data-1:

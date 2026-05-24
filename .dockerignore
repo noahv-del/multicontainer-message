@@ -1,0 +1,13 @@
+.git
+.gitignore
+.gradle
+.idea
+build
+*.log
+*.md
+gradle*
+HELP.md
+html
+Caddyfile
+docker-compose.yml
+.env
